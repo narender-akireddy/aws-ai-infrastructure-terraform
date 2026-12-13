@@ -93,11 +93,11 @@ resource "aws_ecr_lifecycle_policy" "ai_inference" {
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "Keep the last 10 images"
+      description  = "Keep the last ${var.ecr_keep_image_count} images"
       selection = {
         tagStatus   = "any"
         countType   = "imageCountMoreThan"
-        countNumber = 10
+        countNumber = var.ecr_keep_image_count
       }
       action = { type = "expire" }
     }]

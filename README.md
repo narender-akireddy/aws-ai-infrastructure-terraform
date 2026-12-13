@@ -22,17 +22,17 @@ will need.
                         │  public subnets: NLB/ALB via subnet tags    │
                         └─────────────────────────────────────────────┘
   pods ──IRSA──► IAM roles ──► S3 model bucket / EBS volumes
-  docker push ─► ECR (ai-inference, scan-on-push, keep last 10)
+  docker push ─► ECR (ai-inference, scan-on-push, keep last 10 by default)
 ```
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `modules/vpc/` | VPC, 3 public + 3 private subnets, NAT, flow logs (configurable traffic type + retention), EKS subnet tags. Has unit tests. |
+| `modules/vpc/` | VPC, 3 public + 3 private subnets, NAT, flow logs (configurable traffic type, retention, and aggregation interval), EKS subnet tags. Has unit tests. |
 | `modules/eks/` | EKS cluster, KMS secrets encryption, OIDC provider, CPU + GPU node groups (configurable disk sizes and capacity type), core addons. Has unit tests. |
 | `modules/iam/` | IRSA roles: EBS CSI driver, and the `ai-inference` app role (S3 read-only; trusted namespace/SA configurable). Has unit tests. |
-| `environments/dev/` | The deployable root: wires the modules together, adds ECR (tag mutability via `ecr_image_tag_mutability`) + the model bucket. Has unit tests. |
+| `environments/dev/` | The deployable root: wires the modules together, adds ECR (tag mutability via `ecr_image_tag_mutability`, retention via `ecr_keep_image_count`) + the model bucket. Has unit tests. |
 | `examples/ai-inference/` | Project 1's service as a workload on this cluster (IRSA service account, NLB) |
 
 ## Design decisions worth knowing
@@ -110,7 +110,7 @@ first, uncomment the backend block, and run `terraform init -migrate-state`.
 No AWS account needed — the module tests run against mocked providers:
 
 ```bash
-make test       # terraform test: 25 passed (VPC 9: subnets, CIDRs, tags, NAT, retention, flow-log traffic type; EKS 8: GPU group, taint, disk sizes, capacity type, encryption, cluster log types; IAM 4: IRSA subjects, S3 read-only scope; dev env 4: S3 hardening, ECR settings, addon wiring)
+make test       # terraform test: 28 passed (VPC 11: subnets, CIDRs, tags, NAT, retention, flow-log traffic type + aggregation interval; EKS 8: GPU group, taint, disk sizes, capacity type, encryption, cluster log types; IAM 4: IRSA subjects, S3 read-only scope; dev env 5: S3 hardening, ECR settings + retention count, addon wiring)
 make validate   # terraform init -backend=false + validate
 make fmt        # terraform fmt -recursive
 ```
@@ -132,10 +132,13 @@ unit tests on every push.
 
 - `terraform fmt -check -recursive`: clean.
 - `terraform validate` (dev environment, `-backend=false`): **Success**.
-- `terraform test` (mocked providers): **25 passed** — VPC module (9):
+- `terraform test` (mocked providers): **28 passed** — VPC module (11):
   subnet counts, CIDR layout, EKS discovery tags, single-NAT default,
   per-AZ NAT mode, `az_count=2` layout, flow-log retention
-  (`flow_log_retention_days`, default 30); EKS module (8): GPU node
+  (`flow_log_retention_days`, default 30), flow-log traffic type
+  (`flow_log_traffic_type`, default `ALL`), flow-log aggregation
+  interval (`flow_log_max_aggregation_interval`, default 600s, 60s
+  for near-real-time debugging); EKS module (8): GPU node
   group off by default, GPU taint + 100 GiB disk when enabled,
   configurable disk sizes (`general_disk_size_gb` /
   `gpu_disk_size_gb`), configurable capacity type
@@ -150,9 +153,10 @@ unit tests on every push.
   policy stays read-only (`GetObject` on `bucket/*`, `ListBucket` on
   the bucket), and the EBS CSI role trusts
   `kube-system/ebs-csi-controller-sa` with the AWS-managed driver
-  policy attached; dev environment (4): model bucket is versioned +
-  AES256-encrypted + fully private, ECR scans on push with a keep-10
-  lifecycle policy, tag mutability follows
+  policy attached; dev environment (5): model bucket is versioned +
+  AES256-encrypted + fully private, ECR scans on push with a
+  keep-last-N lifecycle policy (`ecr_keep_image_count`, default 10),
+  tag mutability follows
   `ecr_image_tag_mutability` (default `MUTABLE`), and the EBS CSI
   addon targets this cluster.
 - Example workload YAML: parsed and checked (Namespace, ServiceAccount,

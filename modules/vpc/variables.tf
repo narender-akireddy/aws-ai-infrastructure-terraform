@@ -54,6 +54,18 @@ variable "flow_log_traffic_type" {
   }
 }
 
+variable "flow_log_max_aggregation_interval" {
+  description = "Seconds of flow-log records AWS batches into one CloudWatch delivery. 600 (the AWS default) is cheapest; 60 gives near-real-time records when debugging live traffic, at higher delivery volume."
+  type        = number
+  default     = 600
+
+  validation {
+    # The flow-log API only accepts 60 or 600 seconds.
+    condition     = contains([60, 600], var.flow_log_max_aggregation_interval)
+    error_message = "flow_log_max_aggregation_interval must be 60 or 600."
+  }
+}
+
 variable "tags" {
   description = "Tags applied to every resource"
   type        = map(string)

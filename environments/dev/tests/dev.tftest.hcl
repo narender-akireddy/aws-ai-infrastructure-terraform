@@ -77,6 +77,24 @@ run "ecr_immutable_tags_when_requested" {
   }
 }
 
+run "ecr_keep_image_count_is_configurable" {
+  command = plan
+
+  variables {
+    ecr_keep_image_count = 25
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecr_lifecycle_policy.ai_inference.policy).rules[0].selection.countNumber == 25
+    error_message = "ecr_keep_image_count must reach the lifecycle policy countNumber"
+  }
+
+  assert {
+    condition     = jsondecode(aws_ecr_lifecycle_policy.ai_inference.policy).rules[0].description == "Keep the last 25 images"
+    error_message = "lifecycle policy description must match the configured keep count (operators read it in the ECR console)"
+  }
+}
+
 run "ebs_csi_addon_uses_iam_module_role" {
   command = plan
 

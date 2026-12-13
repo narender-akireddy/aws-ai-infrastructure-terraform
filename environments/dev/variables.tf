@@ -33,6 +33,17 @@ variable "ecr_image_tag_mutability" {
   }
 }
 
+variable "ecr_keep_image_count" {
+  description = "How many ai-inference images the ECR lifecycle policy keeps before expiring older ones. 10 is plenty for dev rollbacks; raise it when several services or release trains share the repo history."
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.ecr_keep_image_count >= 1
+    error_message = "ecr_keep_image_count must be at least 1 (a lifecycle policy that keeps nothing would expire every image)."
+  }
+}
+
 variable "tags" {
   description = "Tags applied to every resource"
   type        = map(string)

@@ -134,3 +134,25 @@ run "flow_log_traffic_type_is_configurable" {
     error_message = "flow-log traffic type should follow flow_log_traffic_type"
   }
 }
+
+run "flow_log_aggregation_interval_defaults_to_600" {
+  command = plan
+
+  assert {
+    condition     = aws_flow_log.this.max_aggregation_interval == 600
+    error_message = "flow logs should batch 600s of records by default (cheapest delivery)"
+  }
+}
+
+run "flow_log_aggregation_interval_is_configurable" {
+  command = plan
+
+  variables {
+    flow_log_max_aggregation_interval = 60
+  }
+
+  assert {
+    condition     = aws_flow_log.this.max_aggregation_interval == 60
+    error_message = "flow-log aggregation interval should follow flow_log_max_aggregation_interval (60 = near-real-time debugging)"
+  }
+}
