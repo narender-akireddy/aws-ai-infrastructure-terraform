@@ -1,11 +1,9 @@
-# EKS cluster for AI workloads: a general CPU node group for regular
-# services (Project 1's inference API) and an optional, tainted GPU node
-# group for LLM inference (Project 3). Secrets are encrypted with a
-# customer-managed KMS key, control-plane logs go to CloudWatch, and the
-# OIDC provider is exposed so the iam module can build IRSA roles.
+# EKS cluster: a general CPU node group, plus an optional tainted GPU
+# group for LLM inference (Project 3). Exposes the OIDC provider the
+# iam module needs for IRSA.
 
-# --- Cluster + node roles (here, not in the iam module, to keep the graph
-# --- acyclic: the cluster needs these before its OIDC provider exists). ---
+# Cluster + node roles live here, not in iam: the cluster needs them
+# before its OIDC provider exists.
 
 resource "aws_iam_role" "cluster" {
   name = "${var.cluster_name}-eks-cluster"
@@ -57,8 +55,6 @@ resource "aws_iam_role_policy_attachment" "node_ecr" {
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
 }
 
-# --- Secrets encryption ------------------------------------------------------
-
 resource "aws_kms_key" "eks" {
   description             = "EKS secrets encryption for ${var.cluster_name}"
   deletion_window_in_days = 7
@@ -71,8 +67,6 @@ resource "aws_kms_alias" "eks" {
   name          = "alias/${var.cluster_name}-eks-secrets"
   target_key_id = aws_kms_key.eks.key_id
 }
-
-# --- Cluster -----------------------------------------------------------------
 
 resource "aws_eks_cluster" "this" {
   name     = var.cluster_name
@@ -101,8 +95,6 @@ resource "aws_eks_cluster" "this" {
   depends_on = [aws_iam_role_policy_attachment.cluster]
 }
 
-# --- OIDC provider (IRSA) ----------------------------------------------------
-
 data "tls_certificate" "eks" {
   url = aws_eks_cluster.this.identity[0].oidc[0].issuer
 }
@@ -114,8 +106,6 @@ resource "aws_iam_openid_connect_provider" "eks" {
 
   tags = var.tags
 }
-
-# --- Node groups ---------------------------------------------------------------
 
 resource "aws_eks_node_group" "general" {
   cluster_name    = aws_eks_cluster.this.name
@@ -149,9 +139,8 @@ resource "aws_eks_node_group" "general" {
   ]
 }
 
-# GPU nodes for LLM inference. Tainted so only pods that explicitly tolerate
-# nvidia.com/gpu (and request a GPU) land here — GPU time is too expensive
-# to share with random CPU workloads.
+# Tainted so only pods that tolerate nvidia.com/gpu land here — GPU
+# time is too expensive to share with random CPU workloads.
 resource "aws_eks_node_group" "gpu" {
   count = var.enable_gpu_node_group ? 1 : 0
 
@@ -194,8 +183,7 @@ resource "aws_eks_node_group" "gpu" {
   ]
 }
 
-# --- Managed addons ------------------------------------------------------------
-# Versions are left unset so EKS picks the default for the cluster version.
+# Addon versions left unset so EKS picks the default for the cluster version.
 
 resource "aws_eks_addon" "vpc_cni" {
   cluster_name = aws_eks_cluster.this.name
@@ -214,7 +202,5 @@ resource "aws_eks_addon" "kube_proxy" {
   addon_name   = "kube-proxy"
 }
 
-# The aws-ebs-csi-driver addon is created in the environment root, not here:
-# it needs an IRSA role, and IRSA needs this cluster's OIDC provider. Keeping
-# the addon one level up keeps the dependency order obvious:
-# cluster -> OIDC -> IRSA role -> addon.
+# The aws-ebs-csi-driver addon is created in the environment root: it
+# needs an IRSA role, which needs this cluster's OIDC provider first.

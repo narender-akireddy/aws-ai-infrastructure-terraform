@@ -1,10 +1,5 @@
-# Unit tests for the dev environment composition using mocked providers.
-# Run with: terraform test (no AWS account or credentials needed).
-#
-# The module tests cover VPC/EKS/IAM internals; these cover what the
-# environment itself owns: the model-artifacts bucket hardening, the
-# ECR repository settings, and the module wiring (EBS CSI addon ->
-# IAM module role).
+# Dev environment tests (mocked providers): bucket hardening, ECR
+# settings, and the EBS CSI addon wiring the modules don't cover.
 
 mock_provider "aws" {
   # The VPC module slices this list to az_count (3) — a bare mock
@@ -103,11 +98,9 @@ run "ebs_csi_addon_uses_iam_module_role" {
     error_message = "the EBS CSI addon must be installed for persistent volumes"
   }
 
-  # Note: service_account_role_arn = module.iam.ebs_csi_role_arn is
-  # wired in main.tf but not value-asserted here — a computed ARN is
-  # unknown at plan, and a mocked apply fails the provider's ARN
-  # format validation on mock-generated values. The role itself (trust
-  # policy + EBS CSI managed policy) is pinned by the IAM module tests.
+  # service_account_role_arn isn't value-asserted: a computed ARN is
+  # unknown at plan, and mocked apply fails ARN format validation.
+  # The IAM module tests pin the role itself.
 
   assert {
     condition     = aws_eks_addon.ebs_csi.cluster_name == module.eks.cluster_name

@@ -1,9 +1,5 @@
-# Unit tests for the IAM (IRSA) module using a mocked AWS provider.
-# Run with: terraform test (no AWS account or credentials needed).
-#
-# The point of these tests is the trust boundary: each role must be
-# assumable by exactly one Kubernetes service account, and the app role
-# must stay read-only on the model bucket.
+# IAM module tests (mocked provider). The point is the trust boundary:
+# each role assumable by exactly one service account, app role read-only.
 
 mock_provider "aws" {}
 

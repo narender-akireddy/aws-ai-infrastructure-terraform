@@ -1,6 +1,5 @@
-# Dev environment: VPC -> EKS -> IRSA -> addons, plus the two supporting
-# pieces the platform needs: an ECR repo for the inference image and an S3
-# bucket for model artifacts.
+# Dev environment: VPC -> EKS -> IRSA -> addons, plus ECR and the
+# model bucket.
 
 module "vpc" {
   source = "../../modules/vpc"
@@ -22,8 +21,7 @@ module "eks" {
   tags                  = var.tags
 }
 
-# Model artifacts bucket. Versioned + encrypted + private; the inference
-# pods read from it via IRSA (see the iam module).
+# Inference pods read this via IRSA (see the iam module).
 resource "aws_s3_bucket" "models" {
   bucket_prefix = "${var.cluster_name}-models-"
 
@@ -75,7 +73,6 @@ resource "aws_eks_addon" "ebs_csi" {
   service_account_role_arn = module.iam.ebs_csi_role_arn
 }
 
-# Container registry for the Project 1 inference image.
 resource "aws_ecr_repository" "ai_inference" {
   name                 = "ai-inference"
   image_tag_mutability = var.ecr_image_tag_mutability

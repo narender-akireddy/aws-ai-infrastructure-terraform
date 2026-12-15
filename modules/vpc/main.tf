@@ -1,6 +1,5 @@
-# VPC for the AI platform: public subnets for load balancers, private
-# subnets for EKS nodes. Subnet tags follow the EKS convention so the AWS
-# Load Balancer Controller can discover where to place ALBs/NLBs.
+# Public subnets for load balancers, private for nodes. The EKS subnet
+# tags matter: without them, load balancer placement silently breaks.
 
 data "aws_availability_zones" "available" {
   state = "available"
@@ -110,8 +109,7 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private[count.index].id
 }
 
-# VPC flow logs: who talked to whom, kept for 30 days. First thing you want
-# when a pod cannot reach an AWS API or an image pull fails.
+# Flow logs: first thing to check when a pod can't reach an AWS API.
 resource "aws_cloudwatch_log_group" "flow_logs" {
   name              = "/aws/vpc/flow-logs/${var.name}"
   retention_in_days = var.flow_log_retention_days

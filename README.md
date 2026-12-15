@@ -1,170 +1,211 @@
-# AWS AI Infrastructure with Terraform
+# AWS AI infrastructure in Terraform
 
-Production-shaped AWS infrastructure for AI workloads, in Terraform:
-a VPC, an EKS cluster with a general CPU node group and an optional GPU
-node group, IRSA-based IAM, an ECR registry, and an S3 bucket for model
-artifacts. Project 2 of a 5-project AI Infrastructure portfolio — it
-provisions the cluster that Project 1's inference service
-(`ai-fastapi-docker-k8s`) runs on, and the GPU nodes Project 3 (vLLM)
-will need.
+This is the AWS side of a small AI portfolio I'm building. Project 1
+(`ai-fastapi-docker-k8s`) is a FastAPI inference service packaged for
+Kubernetes; this repo (Project 2) is the cluster it would run on, plus
+the bits around it — a registry to push the image to, a bucket for model
+files, and IAM wiring so pods can read that bucket without holding broad
+AWS permissions. Project 3 puts an LLM on GPU nodes with vLLM, which is
+why there's a GPU node group here even though it ships turned off.
+
+What `terraform apply` builds:
+
+- A VPC (`10.0.0.0/16`) across 3 AZs, public subnets for load balancers
+  and private ones for nodes, with flow logs going to CloudWatch.
+- An EKS cluster (Kubernetes 1.30 by default) with two managed node
+  groups: a general CPU group (2 × t3.medium) that always runs, and a
+  GPU group (g5.xlarge) that only exists if you ask for it.
+- IRSA roles so individual pods get narrowly-scoped AWS access through
+  their Kubernetes service account.
+- An ECR repository (`ai-inference`, scan-on-push) and a versioned,
+  private S3 bucket for model artifacts.
 
 ```
-                        ┌─────────────────────────────────────────────┐
-                        │  VPC 10.0.0.0/16 (3 AZs)                    │
-                        │                                             │
-  kubectl / CI ───────► │  EKS control plane (AWS-managed)            │
-                        │     │                                       │
-                        │  ┌──┴───────────────────────────────────┐   │
-                        │  │ private subnets (nodes)              │   │
-                        │  │  general node group: t3.medium x2    │   │
-                        │  │  gpu node group: g5.xlarge (off)     │   │
-                        │  └──────────────────────────────────────┘   │
-                        │  public subnets: NLB/ALB via subnet tags    │
-                        └─────────────────────────────────────────────┘
-  pods ──IRSA──► IAM roles ──► S3 model bucket / EBS volumes
-  docker push ─► ECR (ai-inference, scan-on-push, keep last 10 by default)
+  kubectl / CI ──► EKS control plane (AWS-managed)
+                        │
+                   private subnets (3 AZs)
+                     general nodes: t3.medium × 2
+                     gpu nodes: g5.xlarge (off by default)
+                   public subnets: load balancers land here
+
+  pods ──IRSA──► IAM roles ──► S3 model bucket, EBS volumes
+  docker push ─► ECR ai-inference
 ```
 
-## Layout
+## How the code is split up
 
-| Path | What it is |
-|---|---|
-| `modules/vpc/` | VPC, 3 public + 3 private subnets, NAT, flow logs (configurable traffic type, retention, and aggregation interval), EKS subnet tags. Has unit tests. |
-| `modules/eks/` | EKS cluster, KMS secrets encryption, OIDC provider, CPU + GPU node groups (configurable disk sizes and capacity type), core addons. Has unit tests. |
-| `modules/iam/` | IRSA roles: EBS CSI driver, and the `ai-inference` app role (S3 read-only; trusted namespace/SA configurable). Has unit tests. |
-| `environments/dev/` | The deployable root: wires the modules together, adds ECR (tag mutability via `ecr_image_tag_mutability`, retention via `ecr_keep_image_count`) + the model bucket. Has unit tests. |
-| `examples/ai-inference/` | Project 1's service as a workload on this cluster (IRSA service account, NLB) |
+Three modules and one environment that wires them together.
 
-## Design decisions worth knowing
+`modules/vpc` is the network. Subnets get the `kubernetes.io/role/elb`
+and cluster tags EKS expects, because load balancer placement silently
+breaks without them — that cost me enough debugging time in the past
+that the tags are covered by tests. Flow log retention, traffic type,
+and aggregation interval are variables (`flow_log_retention_days`,
+`flow_log_traffic_type`, `flow_log_max_aggregation_interval`) since
+those are the knobs you actually reach for when debugging.
 
-- **IRSA over node permissions.** Pods get AWS access through their
-  Kubernetes service account (`ai-inference` can read the model bucket
-  and nothing else), not by sharing the node's broad permissions.
-- **GPU nodes are opt-in and tainted.** `enable_gpu_node_group = false`
-  by default because g5 instances dominate the bill. When on, the group
-  carries a `nvidia.com/gpu=true:NoSchedule` taint so only GPU workloads
-  land there.
-- **One NAT gateway in dev.** `single_nat_gateway = true` saves ~$32/mo
-  per extra gateway. Flip it for production HA.
-- **Acyclic module graph.** Cluster/node IAM roles live in the `eks`
-  module (the cluster needs them before its OIDC provider exists); IRSA
-  roles live in `iam` (they need that OIDC provider); the EBS CSI addon
-  that consumes an IRSA role is created in the environment root.
-- **Secrets encrypted, logs on.** KMS encryption for Kubernetes secrets,
-  all five control-plane log types, and VPC flow logs (30-day retention).
+`modules/eks` is the cluster: KMS encryption for secrets, all five
+control-plane log types to CloudWatch, the OIDC provider IRSA needs,
+and the two node groups. The cluster and node IAM roles also live here
+rather than in the IAM module. That looks odd at first, but the cluster
+needs its role before the OIDC provider exists, and IRSA roles need the
+OIDC provider — so cluster roles go in `eks`, IRSA roles go in `iam`,
+and nothing depends on itself.
 
-## Run it
+`modules/iam` holds the two IRSA roles: one for the EBS CSI driver
+(bound to `kube-system/ebs-csi-controller-sa`), and one for the
+inference app, which can `GetObject` from the model bucket and
+`ListBucket` on it. That's all. If your workload runs under a different
+namespace or service account, `ai_inference_namespace` and
+`ai_inference_service_account` change what the trust policy accepts.
 
-Prerequisites: Terraform >= 1.5, AWS CLI with credentials
-(`aws configure`), kubectl.
+`environments/dev` is the deployable root. It instantiates the modules,
+adds the ECR repo and model bucket, and creates the EBS CSI addon —
+the addon lives here because it consumes an IRSA role, and the role
+needs the cluster's OIDC provider first. Order ends up cluster → OIDC →
+role → addon, which reads fine once you see it.
+
+`examples/ai-inference/ai-inference.yaml` is Project 1's service as a
+workload: namespace, IRSA-annotated service account, deployment, and an
+NLB service. Two placeholders to fill from Terraform outputs before
+applying.
+
+## Running it
+
+You need Terraform ≥ 1.5, AWS credentials (`aws configure`), and
+kubectl. Then:
 
 ```bash
 cd environments/dev
-cp terraform.tfvars.example terraform.tfvars   # adjust region/name if wanted
+cp terraform.tfvars.example terraform.tfvars
 terraform init
 terraform plan
-terraform apply        # ~15-20 min for the cluster + node group
+terraform apply    # cluster + node group takes roughly 15–20 minutes
 ```
 
-Then point kubectl at the cluster and deploy Project 1's service:
+The tfvars file only has three lines because everything has a default.
+The variables you're most likely to touch:
+
+- `region` (default `us-east-1`) and `cluster_name` (default
+  `ai-platform-dev`; subnet tags derive from it, so changing it after
+  the fact means recreating subnets)
+- `cluster_version` (default `1.30`)
+- `enable_gpu_node_group` — flip to `true` when you want GPU nodes
+- `ecr_keep_image_count` (default 10) and `ecr_image_tag_mutability`
+  (default `MUTABLE`; switch to `IMMUTABLE` once CI tags images by SHA)
+
+After apply, point kubectl at the cluster and deploy the example:
 
 ```bash
 $(terraform output -raw kubeconfig_command)
 kubectl get nodes
 
-# Build + push the Project 1 image (from that repo):
+# push the Project 1 image
 aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin $(terraform output -raw ecr_repository_url | cut -d/ -f1)
 docker build -t $(terraform output -raw ecr_repository_url):latest ../ai-fastapi-docker-k8s
 docker push $(terraform output -raw ecr_repository_url):latest
 
-# Fill the two placeholders in examples/ai-inference/ai-inference.yaml
-# (ECR URL + IRSA role ARN from terraform outputs), then:
+# fill <ECR_REPOSITORY_URL> and <AI_INFERENCE_ROLE_ARN> in the example
+# from terraform outputs, then:
 kubectl apply -f ../../examples/ai-inference/ai-inference.yaml
-kubectl -n ai get svc ai-inference   # NLB hostname appears after a minute
+kubectl -n ai get svc ai-inference   # NLB hostname takes a minute or so
 ```
 
-Turn the GPU node group on when you start Project 3:
-`enable_gpu_node_group = true` in `terraform.tfvars`, then `terraform apply`.
+State is local by default. There's a commented-out S3 backend stub in
+`environments/dev/versions.tf` — create the bucket and DynamoDB lock
+table, uncomment, `terraform init -migrate-state` — worth doing before
+anyone else touches this.
 
-## Cost (rough, us-east-1, on-demand)
+## Decisions worth knowing
 
-| Piece | ~Monthly |
-|---|---|
-| EKS control plane | $73 |
-| 2 x t3.medium nodes | ~$60 |
-| 1 NAT gateway | ~$33 + traffic |
-| KMS key, logs, ECR, S3 | a few dollars |
-| **Dev total (GPU off)** | **~$170/mo while running** |
-| 1 x g5.xlarge GPU node (when on) | ~$730/mo — turn it off when idle |
+**GPU nodes are opt-in and tainted.** A g5.xlarge running around the
+clock is roughly $730/month, which would be most of the bill for a
+cluster that mostly serves CPU traffic. So `enable_gpu_node_group`
+defaults to false, and when the group is on it carries a
+`nvidia.com/gpu=true:NoSchedule` taint. Only pods that tolerate the
+taint and request a GPU land there. GPU nodes also get a 100 GiB disk
+instead of 20, because serving images and model caches are not small.
 
-Run `terraform destroy` when you are done experimenting.
+**Pods don't share node permissions.** The old shortcut is giving the
+node role S3 access and letting every pod inherit it. Here the
+inference pods assume their own role via IRSA and can read the model
+bucket, nothing else. If a pod gets compromised, the blast radius is
+one bucket's read access.
 
-## State
+**One NAT gateway.** The dev environment hardcodes
+`single_nat_gateway = true`. One gateway is ~$33/month; one per AZ
+triples that for resilience a dev cluster doesn't need. For anything
+real, set it to false in `environments/dev/main.tf` — a single NAT is
+also a single point of failure for image pulls and AWS API calls from
+private subnets.
 
-Local state by default. For anything shared, use the S3 backend stub in
-`environments/dev/versions.tf`: create the bucket + DynamoDB lock table
-first, uncomment the backend block, and run `terraform init -migrate-state`.
+**The API endpoint is public by default.** `endpoint_public_access`
+defaults to true with `0.0.0.0/0` allowed, which is convenient when
+you're running kubectl from a laptop and wrong for anything serious.
+Restrict `public_access_cidrs` or turn public access off before this
+holds real workloads.
+
+## Cost, roughly
+
+In us-east-1 with the GPU group off: EKS control plane ~$73/month, two
+t3.medium nodes ~$60, one NAT gateway ~$33 plus traffic, and a few
+dollars for KMS, logs, ECR, and S3. Call it ~$170/month while it's up.
+Turn the GPU group on and add ~$730/month per g5.xlarge — remember to
+turn it back off. `terraform destroy` when you're done experimenting;
+there's no reason to pay for an idle cluster.
 
 ## Tests
 
-No AWS account needed — the module tests run against mocked providers:
+The module tests run against mocked providers, so no AWS account
+needed:
 
 ```bash
-make test       # terraform test: 28 passed (VPC 11: subnets, CIDRs, tags, NAT, retention, flow-log traffic type + aggregation interval; EKS 8: GPU group, taint, disk sizes, capacity type, encryption, cluster log types; IAM 4: IRSA subjects, S3 read-only scope; dev env 5: S3 hardening, ECR settings + retention count, addon wiring)
-make validate   # terraform init -backend=false + validate
+make test       # 28 tests: VPC (11), EKS (8), IAM (4), dev env (5)
+make validate   # init -backend=false + validate
 make fmt        # terraform fmt -recursive
 ```
 
-CI (`.github/workflows/terraform.yml`) runs fmt-check, validate, and the
-unit tests on every push.
+They pin the things that are easy to break quietly: subnet counts and
+CIDR layout, the EKS discovery tags, the GPU taint and disk sizes, the
+IRSA trust subjects, the S3 policy staying read-only, the ECR lifecycle
+count. CI (`.github/workflows/terraform.yml`) runs fmt-check, validate,
+and the tests on every push.
 
-## Troubleshooting
+## Where it stands
 
-| Symptom | Likely cause |
-|---|---|
-| `terraform apply` fails creating the node group | Service quota for the instance type in the region — request an increase, or pick another type |
-| Nodes never join the cluster | Node role policies missing, or the private subnets have no NAT route (check flow logs) |
-| LoadBalancer service stuck `<pending>` | Subnet tags missing/mismatched — public subnets need `kubernetes.io/role/elb=1` and the cluster tag must match the cluster name exactly |
-| Pods can't read the model bucket | The service account annotation `eks.amazonaws.com/role-arn` must equal `terraform output ai_inference_role_arn`, and the SA must match the IRSA trust (`ai/ai-inference` by default; set `ai_inference_namespace` / `ai_inference_service_account` in the iam module if yours differs) |
-| GPU pods stuck `Pending` | GPU node group is off, or the pod lacks the `nvidia.com/gpu` toleration / resource request |
+Honest status: I've validated this locally and the mocked-provider
+tests pass, but I have not applied it against a real AWS account yet.
+The first real `terraform apply` is still the true test — expect the
+usual first-run friction (instance-type quotas in your region are the
+classic one). If you run it and hit something, that's genuinely useful
+to know.
 
-## Verified on this build
+A few things I'd change before calling any of this production: remote
+state with locking (stub is there, not switched on), per-AZ NAT
+gateways, a restricted API endpoint, and probably splitting the single
+dev environment into dev/prod roots once the defaults start diverging.
 
-- `terraform fmt -check -recursive`: clean.
-- `terraform validate` (dev environment, `-backend=false`): **Success**.
-- `terraform test` (mocked providers): **28 passed** — VPC module (11):
-  subnet counts, CIDR layout, EKS discovery tags, single-NAT default,
-  per-AZ NAT mode, `az_count=2` layout, flow-log retention
-  (`flow_log_retention_days`, default 30), flow-log traffic type
-  (`flow_log_traffic_type`, default `ALL`), flow-log aggregation
-  interval (`flow_log_max_aggregation_interval`, default 600s, 60s
-  for near-real-time debugging); EKS module (8): GPU node
-  group off by default, GPU taint + 100 GiB disk when enabled,
-  configurable disk sizes (`general_disk_size_gb` /
-  `gpu_disk_size_gb`), configurable capacity type
-  (`general_capacity_type` / `gpu_capacity_type`, ON_DEMAND default,
-  SPOT allowed), configurable control-plane log types
-  (`cluster_log_types`, all five by default, validated subset),
-  KMS secrets encryption with key rotation;
-  IAM module (4): ai-inference IRSA trust binds the default
-  `ai/ai-inference` service account with the `sts.amazonaws.com`
-  audience, the trusted subject follows
-  `ai_inference_namespace` / `ai_inference_service_account`, the S3
-  policy stays read-only (`GetObject` on `bucket/*`, `ListBucket` on
-  the bucket), and the EBS CSI role trusts
-  `kube-system/ebs-csi-controller-sa` with the AWS-managed driver
-  policy attached; dev environment (5): model bucket is versioned +
-  AES256-encrypted + fully private, ECR scans on push with a
-  keep-last-N lifecycle policy (`ecr_keep_image_count`, default 10),
-  tag mutability follows
-  `ecr_image_tag_mutability` (default `MUTABLE`), and the EBS CSI
-  addon targets this cluster.
-- Example workload YAML: parsed and checked (Namespace, ServiceAccount,
-  Deployment, Service).
-- `terraform plan` / `apply` were **not** run in this environment (no AWS
-  account credentials here) — run them from your own machine with the
-  commands above.
+## If something breaks
 
-## What's next (Project 3)
+- **Node group creation fails** — usually a service quota for the
+  instance type in that region. Request an increase or pick another
+  type.
+- **Nodes never join** — check the node role policy attachments, then
+  whether private subnets actually have a NAT route. Flow logs are the
+  fastest way to see dropped traffic.
+- **LoadBalancer service stuck `<pending>`** — subnet tags. Public
+  subnets need `kubernetes.io/role/elb=1` and the cluster tag has to
+  match the cluster name exactly.
+- **Pods can't read the model bucket** — the service account annotation
+  `eks.amazonaws.com/role-arn` must equal
+  `terraform output ai_inference_role_arn`, and the namespace/SA pair
+  must match what the IRSA trust expects (`ai/ai-inference` by
+  default).
+- **GPU pods stuck `Pending`** — the GPU group is off, or the pod is
+  missing the `nvidia.com/gpu` toleration and resource request.
 
-Deploy an LLM on the GPU node group with vLLM — `gpu-llm-inference-vllm`.
+## Next
+
+Project 3 (`gpu-llm-inference-vllm`) serves an LLM on the GPU node
+group with vLLM. That's what the taint, the bigger disk, and the
+`enable_gpu_node_group` switch are there for.

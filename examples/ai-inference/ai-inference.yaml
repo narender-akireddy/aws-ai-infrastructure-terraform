@@ -14,8 +14,7 @@ metadata:
   name: ai-inference
   namespace: ai
   annotations:
-    # IRSA: this service account assumes the IAM role from the iam module,
-    # which can read model artifacts from S3 and nothing else.
+    # IRSA: assumes the iam module's role (S3 model-bucket read only).
     eks.amazonaws.com/role-arn: <AI_INFERENCE_ROLE_ARN>
 ---
 apiVersion: apps/v1
