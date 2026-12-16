@@ -107,3 +107,30 @@ run "ebs_csi_addon_uses_iam_module_role" {
     error_message = "EBS CSI addon must target the cluster this environment creates"
   }
 }
+
+run "model_bucket_expires_old_versions" {
+  command = plan
+
+  assert {
+    condition     = one(aws_s3_bucket_lifecycle_configuration.models.rule).noncurrent_version_expiration[0].noncurrent_days == 90
+    error_message = "old model versions should expire after 90 days by default (versioning without expiry bills forever)"
+  }
+
+  assert {
+    condition     = one(aws_s3_bucket_lifecycle_configuration.models.rule).abort_incomplete_multipart_upload[0].days_after_initiation == 7
+    error_message = "incomplete multipart uploads should be aborted after 7 days"
+  }
+}
+
+run "model_version_expiry_is_configurable" {
+  command = plan
+
+  variables {
+    model_noncurrent_version_expiration_days = 30
+  }
+
+  assert {
+    condition     = one(aws_s3_bucket_lifecycle_configuration.models.rule).noncurrent_version_expiration[0].noncurrent_days == 30
+    error_message = "model_noncurrent_version_expiration_days must reach the lifecycle rule"
+  }
+}

@@ -162,3 +162,25 @@ run "secrets_encryption_is_enabled" {
     error_message = "KMS key rotation should be on"
   }
 }
+
+run "kms_deletion_window_defaults_to_seven_days" {
+  command = plan
+
+  assert {
+    condition     = aws_kms_key.eks.deletion_window_in_days == 7
+    error_message = "KMS deletion window should default to 7 days (dev clusters get torn down and rebuilt)"
+  }
+}
+
+run "kms_deletion_window_is_configurable" {
+  command = plan
+
+  variables {
+    kms_deletion_window_days = 30
+  }
+
+  assert {
+    condition     = aws_kms_key.eks.deletion_window_in_days == 30
+    error_message = "kms_deletion_window_days=30 must reach the KMS key (longer window = more time to cancel an accidental destroy)"
+  }
+}

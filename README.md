@@ -44,7 +44,9 @@ and aggregation interval are variables (`flow_log_retention_days`,
 `flow_log_traffic_type`, `flow_log_max_aggregation_interval`) since
 those are the knobs you actually reach for when debugging.
 
-`modules/eks` is the cluster: KMS encryption for secrets, all five
+`modules/eks` is the cluster: KMS encryption for secrets (the key's
+deletion window is `kms_deletion_window_days`, 7 by default — bump it
+to 30 anywhere an accidental destroy would hurt), all five
 control-plane log types to CloudWatch, the OIDC provider IRSA needs,
 and the two node groups. The cluster and node IAM roles also live here
 rather than in the IAM module. That looks odd at first, but the cluster
@@ -93,6 +95,8 @@ The variables you're most likely to touch:
 - `enable_gpu_node_group` — flip to `true` when you want GPU nodes
 - `ecr_keep_image_count` (default 10) and `ecr_image_tag_mutability`
   (default `MUTABLE`; switch to `IMMUTABLE` once CI tags images by SHA)
+- `model_noncurrent_version_expiration_days` (default 90) — how long
+  superseded model files stay recoverable in S3 before expiring
 
 After apply, point kubectl at the cluster and deploy the example:
 
@@ -160,7 +164,7 @@ The module tests run against mocked providers, so no AWS account
 needed:
 
 ```bash
-make test       # 28 tests: VPC (11), EKS (8), IAM (4), dev env (5)
+make test       # 32 tests: VPC (11), EKS (10), IAM (4), dev env (7)
 make validate   # init -backend=false + validate
 make fmt        # terraform fmt -recursive
 ```

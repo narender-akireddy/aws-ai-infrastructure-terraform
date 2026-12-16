@@ -147,6 +147,18 @@ variable "gpu_disk_size_gb" {
   }
 }
 
+variable "kms_deletion_window_days" {
+  description = "Days between scheduling the EKS secrets KMS key for deletion and AWS actually deleting it. 7 (the minimum) suits a dev cluster you tear down often; use 30 anywhere the key matters, so an accidental destroy leaves time to cancel."
+  type        = number
+  default     = 7
+
+  validation {
+    # The KMS API only accepts 7-30 days.
+    condition     = var.kms_deletion_window_days >= 7 && var.kms_deletion_window_days <= 30
+    error_message = "kms_deletion_window_days must be between 7 and 30."
+  }
+}
+
 variable "tags" {
   description = "Tags applied to every resource"
   type        = map(string)

@@ -57,7 +57,7 @@ resource "aws_iam_role_policy_attachment" "node_ecr" {
 
 resource "aws_kms_key" "eks" {
   description             = "EKS secrets encryption for ${var.cluster_name}"
-  deletion_window_in_days = 7
+  deletion_window_in_days = var.kms_deletion_window_days
   enable_key_rotation     = true
 
   tags = var.tags

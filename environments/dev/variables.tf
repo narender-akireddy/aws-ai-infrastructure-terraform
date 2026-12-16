@@ -44,6 +44,17 @@ variable "ecr_keep_image_count" {
   }
 }
 
+variable "model_noncurrent_version_expiration_days" {
+  description = "Days to keep superseded versions of model files in the S3 bucket before expiring them. Versioning is on so an overwrite is never a loss, but without an expiry the old copies bill forever; 90 days keeps a comfortable rollback window."
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = var.model_noncurrent_version_expiration_days >= 1
+    error_message = "model_noncurrent_version_expiration_days must be at least 1."
+  }
+}
+
 variable "tags" {
   description = "Tags applied to every resource"
   type        = map(string)

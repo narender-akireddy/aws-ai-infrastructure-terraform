@@ -46,6 +46,28 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "models" {
   }
 }
 
+# Versioning keeps overwritten model files recoverable, but old
+# versions still bill as storage. Expire them after a rollback window,
+# and clean up multipart uploads that never finished.
+resource "aws_s3_bucket_lifecycle_configuration" "models" {
+  bucket = aws_s3_bucket.models.id
+
+  rule {
+    id     = "expire-old-model-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.model_noncurrent_version_expiration_days
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 resource "aws_s3_bucket_public_access_block" "models" {
   bucket = aws_s3_bucket.models.id
 
