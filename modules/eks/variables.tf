@@ -53,30 +53,55 @@ variable "public_access_cidrs" {
   description = "CIDRs allowed to reach the public API endpoint"
   type        = list(string)
   default     = ["0.0.0.0/0"]
+
+  validation {
+    condition     = alltrue([for c in var.public_access_cidrs : can(cidrhost(c, 0))])
+    error_message = "public_access_cidrs entries must be CIDR blocks, e.g. [\"203.0.113.10/32\"]."
+  }
 }
 
 variable "general_instance_types" {
   description = "Instance types for the general (CPU) node group"
   type        = list(string)
   default     = ["t3.medium"]
+
+  validation {
+    condition     = length(var.general_instance_types) > 0 && alltrue([for t in var.general_instance_types : length(trimspace(t)) > 0])
+    error_message = "general_instance_types must name at least one instance type."
+  }
 }
 
 variable "general_desired_size" {
   description = "Desired node count for the general node group"
   type        = number
   default     = 2
+
+  validation {
+    condition     = var.general_desired_size >= 0 && var.general_desired_size == floor(var.general_desired_size)
+    error_message = "general_desired_size must be a whole number, 0 or more."
+  }
 }
 
 variable "general_min_size" {
   description = "Minimum node count for the general node group"
   type        = number
   default     = 1
+
+  validation {
+    condition     = var.general_min_size >= 0 && var.general_min_size == floor(var.general_min_size)
+    error_message = "general_min_size must be a whole number, 0 or more."
+  }
 }
 
 variable "general_max_size" {
   description = "Maximum node count for the general node group"
   type        = number
   default     = 3
+
+  validation {
+    condition     = var.general_max_size >= 1 && var.general_max_size == floor(var.general_max_size)
+    error_message = "general_max_size must be a whole number, 1 or more."
+  }
 }
 
 variable "general_capacity_type" {
@@ -111,18 +136,44 @@ variable "gpu_instance_types" {
   description = "Instance types for the GPU node group (g5 = NVIDIA A10G)"
   type        = list(string)
   default     = ["g5.xlarge"]
+
+  validation {
+    condition     = length(var.gpu_instance_types) > 0 && alltrue([for t in var.gpu_instance_types : length(trimspace(t)) > 0])
+    error_message = "gpu_instance_types must name at least one instance type."
+  }
 }
 
 variable "gpu_desired_size" {
   description = "Desired node count for the GPU node group"
   type        = number
   default     = 1
+
+  validation {
+    condition     = var.gpu_desired_size >= 0 && var.gpu_desired_size == floor(var.gpu_desired_size)
+    error_message = "gpu_desired_size must be a whole number, 0 or more."
+  }
+}
+
+variable "gpu_min_size" {
+  description = "Minimum node count for the GPU node group. 0 lets it scale to zero between jobs (the cheap default); set 1 to keep a warm GPU node so the first request doesn't wait on a cold start."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.gpu_min_size >= 0 && var.gpu_min_size == floor(var.gpu_min_size)
+    error_message = "gpu_min_size must be a whole number, 0 or more."
+  }
 }
 
 variable "gpu_max_size" {
   description = "Maximum node count for the GPU node group"
   type        = number
   default     = 2
+
+  validation {
+    condition     = var.gpu_max_size >= 1 && var.gpu_max_size == floor(var.gpu_max_size)
+    error_message = "gpu_max_size must be a whole number, 1 or more."
+  }
 }
 
 variable "gpu_capacity_type" {

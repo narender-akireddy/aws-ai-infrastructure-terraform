@@ -125,7 +125,9 @@ anyone else touches this.
 **GPU nodes are opt-in and tainted.** A g5.xlarge running around the
 clock is roughly $730/month, which would be most of the bill for a
 cluster that mostly serves CPU traffic. So `enable_gpu_node_group`
-defaults to false, and when the group is on it carries a
+defaults to false, its `gpu_min_size` defaults to 0 so it can scale
+back to zero between jobs (set 1 in the module call to keep a warm
+node), and when the group is on it carries a
 `nvidia.com/gpu=true:NoSchedule` taint. Only pods that tolerate the
 taint and request a GPU land there. GPU nodes also get a 100 GiB disk
 instead of 20, because serving images and model caches are not small.
@@ -164,7 +166,7 @@ The module tests run against mocked providers, so no AWS account
 needed:
 
 ```bash
-make test       # 32 tests: VPC (11), EKS (10), IAM (4), dev env (7)
+make test       # 37 tests: VPC (11), EKS (15), IAM (4), dev env (7)
 make validate   # init -backend=false + validate
 make fmt        # terraform fmt -recursive
 ```

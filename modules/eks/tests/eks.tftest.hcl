@@ -184,3 +184,68 @@ run "kms_deletion_window_is_configurable" {
     error_message = "kms_deletion_window_days=30 must reach the KMS key (longer window = more time to cancel an accidental destroy)"
   }
 }
+
+run "gpu_min_size_defaults_to_zero" {
+  command = plan
+
+  variables {
+    enable_gpu_node_group = true
+  }
+
+  assert {
+    condition     = one(aws_eks_node_group.gpu[0].scaling_config).min_size == 0
+    error_message = "GPU node group should scale to zero by default (a warm g5 bills around the clock)"
+  }
+}
+
+run "gpu_min_size_is_configurable" {
+  command = plan
+
+  variables {
+    enable_gpu_node_group = true
+    gpu_min_size          = 1
+  }
+
+  assert {
+    condition     = one(aws_eks_node_group.gpu[0].scaling_config).min_size == 1
+    error_message = "gpu_min_size=1 should keep one warm GPU node"
+  }
+}
+
+run "public_access_cidrs_must_be_cidrs" {
+  command = plan
+
+  variables {
+    public_access_cidrs = ["203.0.113.10"]
+  }
+
+  expect_failures = [
+    var.public_access_cidrs,
+  ]
+}
+
+run "node_group_sizes_must_be_whole_and_sane" {
+  command = plan
+
+  variables {
+    general_max_size = 0
+    gpu_desired_size = 1.5
+  }
+
+  expect_failures = [
+    var.general_max_size,
+    var.gpu_desired_size,
+  ]
+}
+
+run "instance_types_must_not_be_empty" {
+  command = plan
+
+  variables {
+    general_instance_types = []
+  }
+
+  expect_failures = [
+    var.general_instance_types,
+  ]
+}
