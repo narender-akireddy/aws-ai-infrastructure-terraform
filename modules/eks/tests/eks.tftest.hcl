@@ -249,3 +249,55 @@ run "instance_types_must_not_be_empty" {
     var.general_instance_types,
   ]
 }
+
+run "general_scaling_must_be_ordered" {
+  command = plan
+
+  variables {
+    general_min_size     = 3
+    general_desired_size = 2
+    general_max_size     = 3
+  }
+
+  expect_failures = [
+    aws_eks_node_group.general,
+  ]
+}
+
+run "gpu_scaling_must_be_ordered" {
+  command = plan
+
+  variables {
+    enable_gpu_node_group = true
+    gpu_desired_size      = 3
+    gpu_max_size          = 2
+  }
+
+  expect_failures = [
+    aws_eks_node_group.gpu,
+  ]
+}
+
+run "private_subnets_must_be_two_distinct" {
+  command = plan
+
+  variables {
+    private_subnet_ids = ["subnet-private-a", "subnet-private-a"]
+  }
+
+  expect_failures = [
+    var.private_subnet_ids,
+  ]
+}
+
+run "public_and_private_subnets_must_not_overlap" {
+  command = plan
+
+  variables {
+    public_subnet_ids = ["subnet-private-a", "subnet-public-b"]
+  }
+
+  expect_failures = [
+    aws_eks_cluster.this,
+  ]
+}

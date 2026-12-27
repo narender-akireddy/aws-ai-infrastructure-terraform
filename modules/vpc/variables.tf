@@ -9,8 +9,18 @@ variable "cidr_block" {
   default     = "10.0.0.0/16"
 
   validation {
-    condition     = can(cidrhost(var.cidr_block, 0))
-    error_message = "cidr_block must be a valid CIDR block, e.g. 10.0.0.0/16."
+    # Subnets are carved with cidrsubnet(cidr_block, 8, n), and AWS
+    # subnets stop at /28, so the VPC prefix has to leave room: /16
+    # (the largest VPC AWS allows) through /20. The address part must
+    # be the network address itself — AWS rejects 10.0.0.1/16.
+    condition = try(
+      can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+/[0-9]+$", var.cidr_block)) &&
+      tonumber(split("/", var.cidr_block)[1]) >= 16 &&
+      tonumber(split("/", var.cidr_block)[1]) <= 20 &&
+      cidrhost(var.cidr_block, 0) == split("/", var.cidr_block)[0],
+      false
+    )
+    error_message = "cidr_block must be an IPv4 network address with a /16 to /20 prefix, e.g. 10.0.0.0/16 (subnets are carved 8 bits narrower and AWS subnets stop at /28)."
   }
 }
 
@@ -20,8 +30,8 @@ variable "az_count" {
   default     = 3
 
   validation {
-    condition     = var.az_count >= 2 && var.az_count <= 4
-    error_message = "az_count must be between 2 and 4."
+    condition     = var.az_count >= 2 && var.az_count <= 4 && var.az_count == floor(var.az_count)
+    error_message = "az_count must be a whole number between 2 and 4."
   }
 }
 

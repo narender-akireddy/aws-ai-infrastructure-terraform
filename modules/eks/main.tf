@@ -92,6 +92,13 @@ resource "aws_eks_cluster" "this" {
 
   tags = var.tags
 
+  lifecycle {
+    precondition {
+      condition     = length(setintersection(toset(var.private_subnet_ids), toset(var.public_subnet_ids))) == 0
+      error_message = "A subnet cannot be both private and public: private_subnet_ids and public_subnet_ids overlap."
+    }
+  }
+
   depends_on = [aws_iam_role_policy_attachment.cluster]
 }
 
@@ -131,6 +138,16 @@ resource "aws_eks_node_group" "general" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    # Each size is validated on its own in variables.tf, but only the
+    # ordering can be checked here — and AWS rejects min > desired or
+    # desired > max after the cluster already exists.
+    precondition {
+      condition     = var.general_min_size <= var.general_desired_size && var.general_desired_size <= var.general_max_size
+      error_message = "General node group sizes must satisfy min <= desired <= max (got min=${var.general_min_size}, desired=${var.general_desired_size}, max=${var.general_max_size})."
+    }
+  }
 
   depends_on = [
     aws_iam_role_policy_attachment.node_worker,
@@ -175,6 +192,13 @@ resource "aws_eks_node_group" "gpu" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = var.gpu_min_size <= var.gpu_desired_size && var.gpu_desired_size <= var.gpu_max_size
+      error_message = "GPU node group sizes must satisfy min <= desired <= max (got min=${var.gpu_min_size}, desired=${var.gpu_desired_size}, max=${var.gpu_max_size})."
+    }
+  }
 
   depends_on = [
     aws_iam_role_policy_attachment.node_worker,

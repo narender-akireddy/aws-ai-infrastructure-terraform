@@ -156,3 +156,54 @@ run "flow_log_aggregation_interval_is_configurable" {
     error_message = "flow-log aggregation interval should follow flow_log_max_aggregation_interval (60 = near-real-time debugging)"
   }
 }
+
+run "cidr_block_must_leave_room_for_subnets" {
+  command = plan
+
+  variables {
+    # A /24 VPC plus the module's 8 subnet bits would make /32 subnets;
+    # AWS subnets stop at /28, so this has to fail at plan time.
+    cidr_block = "10.0.0.0/24"
+  }
+
+  expect_failures = [
+    var.cidr_block,
+  ]
+}
+
+run "cidr_block_must_be_the_network_address" {
+  command = plan
+
+  variables {
+    cidr_block = "10.0.0.1/16"
+  }
+
+  expect_failures = [
+    var.cidr_block,
+  ]
+}
+
+run "smallest_supported_cidr_still_carves_subnets" {
+  command = plan
+
+  variables {
+    cidr_block = "172.16.0.0/20"
+  }
+
+  assert {
+    condition     = aws_subnet.public[0].cidr_block == "172.16.0.0/28"
+    error_message = "a /20 VPC should carve /28 public subnets"
+  }
+}
+
+run "az_count_must_be_whole" {
+  command = plan
+
+  variables {
+    az_count = 2.5
+  }
+
+  expect_failures = [
+    var.az_count,
+  ]
+}

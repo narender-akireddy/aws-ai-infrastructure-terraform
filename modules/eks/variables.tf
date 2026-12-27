@@ -36,11 +36,24 @@ variable "vpc_id" {
 variable "private_subnet_ids" {
   description = "Private subnet IDs for the control plane ENIs and nodes"
   type        = list(string)
+
+  validation {
+    # EKS needs subnets in at least two AZs; the IDs alone can't prove
+    # the AZs differ, but two distinct IDs is the floor worth checking
+    # here instead of failing minutes into cluster creation.
+    condition     = length(distinct(var.private_subnet_ids)) >= 2 && alltrue([for id in var.private_subnet_ids : length(trimspace(id)) > 0])
+    error_message = "private_subnet_ids must list at least two distinct subnet IDs (EKS needs subnets in two or more AZs)."
+  }
 }
 
 variable "public_subnet_ids" {
   description = "Public subnet IDs (also attached to the cluster so ELBs can be placed)"
   type        = list(string)
+
+  validation {
+    condition     = length(distinct(var.public_subnet_ids)) == length(var.public_subnet_ids) && alltrue([for id in var.public_subnet_ids : length(trimspace(id)) > 0])
+    error_message = "public_subnet_ids must not repeat a subnet ID or contain blank entries."
+  }
 }
 
 variable "endpoint_public_access" {
@@ -121,7 +134,7 @@ variable "general_disk_size_gb" {
   default     = 20
 
   validation {
-    condition     = var.general_disk_size_gb >= 20
+    condition     = var.general_disk_size_gb >= 20 && var.general_disk_size_gb == floor(var.general_disk_size_gb)
     error_message = "EKS managed node groups require a disk size of at least 20 GiB."
   }
 }
@@ -193,7 +206,7 @@ variable "gpu_disk_size_gb" {
   default     = 100
 
   validation {
-    condition     = var.gpu_disk_size_gb >= 20
+    condition     = var.gpu_disk_size_gb >= 20 && var.gpu_disk_size_gb == floor(var.gpu_disk_size_gb)
     error_message = "EKS managed node groups require a disk size of at least 20 GiB."
   }
 }
@@ -205,7 +218,7 @@ variable "kms_deletion_window_days" {
 
   validation {
     # The KMS API only accepts 7-30 days.
-    condition     = var.kms_deletion_window_days >= 7 && var.kms_deletion_window_days <= 30
+    condition     = var.kms_deletion_window_days >= 7 && var.kms_deletion_window_days <= 30 && var.kms_deletion_window_days == floor(var.kms_deletion_window_days)
     error_message = "kms_deletion_window_days must be between 7 and 30."
   }
 }

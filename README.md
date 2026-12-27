@@ -166,7 +166,7 @@ The module tests run against mocked providers, so no AWS account
 needed:
 
 ```bash
-make test       # 37 tests: VPC (11), EKS (15), IAM (4), dev env (7)
+make test       # 45 tests: VPC (15), EKS (19), IAM (4), dev env (7)
 make validate   # init -backend=false + validate
 make fmt        # terraform fmt -recursive
 ```
@@ -174,7 +174,10 @@ make fmt        # terraform fmt -recursive
 They pin the things that are easy to break quietly: subnet counts and
 CIDR layout, the EKS discovery tags, the GPU taint and disk sizes, the
 IRSA trust subjects, the S3 policy staying read-only, the ECR lifecycle
-count. CI (`.github/workflows/terraform.yml`) runs fmt-check, validate,
+count. The variable validations get the same treatment — a VPC CIDR
+that leaves no room for subnets, or node-group sizes out of order
+(min > desired), fail at plan time instead of halfway through an
+apply, and the tests keep it that way. CI (`.github/workflows/terraform.yml`) runs fmt-check, validate,
 and the tests on every push.
 
 ## Where it stands
