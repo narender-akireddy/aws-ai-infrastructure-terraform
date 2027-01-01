@@ -134,3 +134,37 @@ run "model_version_expiry_is_configurable" {
     error_message = "model_noncurrent_version_expiration_days must reach the lifecycle rule"
   }
 }
+
+run "rejects_malformed_region_and_cluster_version" {
+  command = plan
+
+  variables {
+    region          = "us_east_1"
+    cluster_version = "v1.30"
+  }
+
+  expect_failures = [var.region, var.cluster_version]
+}
+
+run "rejects_cluster_name_with_spaces" {
+  command = plan
+
+  variables {
+    cluster_name = "ai platform dev"
+  }
+
+  expect_failures = [var.cluster_name]
+}
+
+run "rejects_fractional_counts" {
+  command = plan
+
+  variables {
+    # ECR countNumber and S3 noncurrent_days are whole numbers; 10.5
+    # would only fail when AWS validates the lifecycle policies.
+    ecr_keep_image_count                     = 10.5
+    model_noncurrent_version_expiration_days = 90.5
+  }
+
+  expect_failures = [var.ecr_keep_image_count, var.model_noncurrent_version_expiration_days]
+}

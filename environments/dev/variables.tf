@@ -2,18 +2,35 @@ variable "region" {
   description = "AWS region"
   type        = string
   default     = "us-east-1"
+
+  validation {
+    condition     = can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", var.region))
+    error_message = "region must look like us-east-1 or ap-southeast-2."
+  }
 }
 
 variable "cluster_name" {
   description = "Name for the EKS cluster and the VPC (subnet tags must match the cluster name)"
   type        = string
   default     = "ai-platform-dev"
+
+  validation {
+    # Same bound the iam module enforces: the name prefixes IAM role
+    # names, which cap at 64 characters with "-ai-inference" appended.
+    condition     = can(regex("^[0-9A-Za-z][0-9A-Za-z_-]*$", var.cluster_name)) && length(var.cluster_name) <= 51
+    error_message = "cluster_name must start with a letter or digit, use only letters, digits, '-' and '_', and be at most 51 characters."
+  }
 }
 
 variable "cluster_version" {
   description = "Kubernetes version"
   type        = string
   default     = "1.30"
+
+  validation {
+    condition     = can(regex("^1\\.[0-9]+$", var.cluster_version))
+    error_message = "cluster_version must look like 1.30 (no leading v)."
+  }
 }
 
 variable "enable_gpu_node_group" {
@@ -39,8 +56,8 @@ variable "ecr_keep_image_count" {
   default     = 10
 
   validation {
-    condition     = var.ecr_keep_image_count >= 1
-    error_message = "ecr_keep_image_count must be at least 1 (a lifecycle policy that keeps nothing would expire every image)."
+    condition     = var.ecr_keep_image_count >= 1 && var.ecr_keep_image_count == floor(var.ecr_keep_image_count)
+    error_message = "ecr_keep_image_count must be a whole number, at least 1 (a lifecycle policy that keeps nothing would expire every image)."
   }
 }
 
@@ -50,8 +67,8 @@ variable "model_noncurrent_version_expiration_days" {
   default     = 90
 
   validation {
-    condition     = var.model_noncurrent_version_expiration_days >= 1
-    error_message = "model_noncurrent_version_expiration_days must be at least 1."
+    condition     = var.model_noncurrent_version_expiration_days >= 1 && var.model_noncurrent_version_expiration_days == floor(var.model_noncurrent_version_expiration_days)
+    error_message = "model_noncurrent_version_expiration_days must be a whole number, at least 1."
   }
 }
 

@@ -97,3 +97,47 @@ run "ebs_csi_role_uses_managed_policy_and_kube_system_sa" {
     error_message = "EBS CSI role name should be prefixed with the cluster name"
   }
 }
+
+run "rejects_malformed_oidc_provider_arn" {
+  command = plan
+
+  variables {
+    oidc_provider_arn = "oidc.eks.us-east-1.amazonaws.com/id/TEST123"
+  }
+
+  expect_failures = [var.oidc_provider_arn]
+}
+
+run "rejects_oidc_url_with_trailing_slash" {
+  command = plan
+
+  variables {
+    # A trailing slash lands in the IAM condition key ("host/id/:sub"),
+    # which never matches the token's sub claim — IRSA just fails.
+    oidc_provider_url = "https://oidc.eks.us-east-1.amazonaws.com/id/TEST123/"
+  }
+
+  expect_failures = [var.oidc_provider_url]
+}
+
+run "rejects_model_bucket_arn_with_object_suffix" {
+  command = plan
+
+  variables {
+    # The module appends /* itself; a pasted object ARN would double it.
+    model_bucket_arn = "arn:aws:s3:::test-cluster-models-abc123/*"
+  }
+
+  expect_failures = [var.model_bucket_arn]
+}
+
+run "rejects_cluster_name_too_long_for_role_names" {
+  command = plan
+
+  variables {
+    # IAM role names cap at 64 chars; "-ai-inference" takes 13 of them.
+    cluster_name = "a-very-long-cluster-name-that-keeps-going-and-going-x"
+  }
+
+  expect_failures = [var.cluster_name]
+}
